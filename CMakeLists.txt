@@ -210,7 +210,7 @@ option(ENABLE_QRENDERDOC "Enable qrenderdoc" ON)
 option(ENABLE_PYRENDERDOC "Enable renderdoc python modules" ON)
 
 option(ENABLE_XLIB "Enable xlib windowing support" ON)
-option(ENABLE_XCB "Enable xcb windowing support" ON)
+option(ENABLE_XCB "Enable xcb windowing support" OFF)
 option(ENABLE_UNSUPPORTED_EXPERIMENTAL_POSSIBLY_BROKEN_WAYLAND "Enable EXPERIMENTAL, POSSIBLY BROKEN, UNSUPPORTED wayland windowing support" OFF)
 
 option(ENABLE_ASAN "Enable address sanitizer" OFF)
@@ -463,6 +463,23 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${warning_flags}")
 endif()
 
+# XCB windowing support requires both the `xcb` and `xcb-keysyms` development
+# packages. Some older distros (e.g. Ubuntu 20.04 without the optional
+# libxcb-keysyms1-dev package) only ship `xcb`, which used to abort configure.
+# Degrade gracefully to XLib-only windowing instead of failing the whole build.
+if(UNIX AND NOT APPLE AND ENABLE_XCB)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(PC_XCB_KEYSYMS QUIET xcb-keysyms)
+    endif()
+    if(NOT PC_XCB_KEYSYMS_FOUND)
+        message(WARNING
+            "xcb-keysyms development files not found; disabling ENABLE_XCB. "
+            "Install the xcb-keysyms development package to enable XCB windowing.")
+        set(ENABLE_XCB OFF CACHE BOOL "Enable xcb windowing support" FORCE)
+    endif()
+endif()
+
 if(ANDROID)
     add_definitions(-DRENDERDOC_PLATFORM_ANDROID)
 elseif(APPLE)
@@ -506,8 +523,23 @@ if(ENABLE_QRENDERDOC OR ENABLE_PYRENDERDOC)
     # we also need python3-config for swig, but it's only for the examples
     # so it doesn't matter which one we find as long as we find something!
     # Importantly it doesn't have to match the version we link against
-    if(NOT EXISTS "${PYTHON_EXECUTABLE}-config" AND NOT EXISTS "${PYTHON_EXECUTABLE}.${PYTHON_VERSION_MINOR}-config")
-        message(FATAL_ERROR "We require ${PYTHON_EXECUTABLE}-config or ${PYTHON_EXECUTABLE}.${PYTHON_VERSION_MINOR}-config to build swig, please install the python dev package for your system.")
+    get_filename_component(_python_bin_dir "${PYTHON_EXECUTABLE}" DIRECTORY)
+    set(_python_config_candidates
+        "${PYTHON_EXECUTABLE}-config"
+        "${PYTHON_EXECUTABLE}.${PYTHON_VERSION_MINOR}-config"
+        "${_python_bin_dir}/python${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}-config"
+        "${_python_bin_dir}/python${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}m-config")
+    set(_python_config_found FALSE)
+    foreach(_candidate IN LISTS _python_config_candidates)
+        if(EXISTS "${_candidate}")
+            set(_python_config_found TRUE)
+            break()
+        endif()
+    endforeach()
+    if(NOT _python_config_found)
+        message(FATAL_ERROR
+            "We require a python-config script to build swig. Tried: "
+            "${_python_config_candidates}. Please install the python dev package for your system.")
     endif()
 
     add_subdirectory(qrenderdoc)
